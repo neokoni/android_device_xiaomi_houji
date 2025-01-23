@@ -1,1 +1,2 @@
 type vendor_sysfs_fod_gesture, fs_type, sysfs_type;
+type vendor_sysfs_high_touch_polling_rate, fs_type, sysfs_type;

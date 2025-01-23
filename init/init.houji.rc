@@ -14,3 +14,5 @@ on boot
     write /sys/class/touch/touch_dev/enable_touch_raw 0
     chown system system /sys/class/touch/touch_dev/fod_longpress_gesture_enabled
     chmod 0660 /sys/class/touch/touch_dev/fod_longpress_gesture_enabled
+    chown system system /sys/devices/platform/synaptics_tcm.0/synaptics_tcm/high_touch_polling_rate
+    chmod 0660 /sys/devices/platform/synaptics_tcm.0/synaptics_tcm/high_touch_polling_rate

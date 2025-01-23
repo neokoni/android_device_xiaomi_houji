@@ -1,0 +1,1 @@
+allow hal_lineage_touch_default vendor_sysfs_high_touch_polling_rate:file { getattr open read write };
