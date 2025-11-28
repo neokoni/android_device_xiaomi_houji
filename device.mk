@@ -30,6 +30,13 @@ PRODUCT_PACKAGES += \
 
 PRODUCT_BROKEN_VERIFY_USES_LIBRARIES := true
 
+# Sensors
+PRODUCT_PACKAGES += \
+    sensors.xiaomi.v2
+
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/sensors/hals.conf:$(TARGET_COPY_OUT_ODM)/etc/sensors/hals.conf
+
 # init
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/init/init.houji.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.houji.rc \
