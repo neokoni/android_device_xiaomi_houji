@@ -12,3 +12,5 @@ on post-fs && property:ro.boot.hwc=CN
 # Touch
 on boot
     write /sys/class/touch/touch_dev/enable_touch_raw 0
+    chown system system /sys/class/touch/touch_dev/fod_longpress_gesture_enabled
+    chmod 0660 /sys/class/touch/touch_dev/fod_longpress_gesture_enabled
