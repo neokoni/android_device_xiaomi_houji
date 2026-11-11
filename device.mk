@@ -11,6 +11,12 @@ $(call inherit-product, device/xiaomi/sm8650-common/common.mk)
 # Get non-open-source specific aspects
 $(call inherit-product, vendor/xiaomi/houji/houji-vendor.mk)
 
+# Display
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/display/sdm_display_resolution_extn.xml:$(TARGET_COPY_OUT_VENDOR)/etc/display/sdm_display_resolution_extn.xml
+
+PRODUCT_VENDOR_PROPERTIES += vendor.display.aspect_ratio_threshold=1
+
 # MiuiCamera
 ifneq ($(wildcard vendor/xiaomi/houji-camera/houji-camera-vendor.mk),)
 $(call inherit-product-if-exists, device/xiaomi/houji-camera/device.mk)
