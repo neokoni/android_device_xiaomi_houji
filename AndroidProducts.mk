@@ -5,5 +5,5 @@
 #
 
 PRODUCT_MAKEFILES := \
-    $(LOCAL_DIR)/lineage_houji.mk
+    $(LOCAL_DIR)/uwu_houji.mk
 
