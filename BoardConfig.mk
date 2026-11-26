@@ -33,6 +33,12 @@ BOARD_VENDOR_RAMDISK_RECOVERY_KERNEL_MODULES_LOAD := $(strip $(shell cat $(KERNE
 
 BOARD_VENDOR_KERNEL_MODULES_LOAD := $(strip $(shell cat $(KERNEL_PATH)/vendor_dlkm/modules.load))
 
+# Recovery
+PRODUCT_COPY_FILES += \
+    $(DEVICE_PATH)/init/init.recovery.houji.rc:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/etc/init/init.recovery.houji.rc \
+    $(KERNEL_PATH)/vendor_dlkm/xiaomi_touch.ko:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/lib/modules/xiaomi_touch.ko \
+    $(KERNEL_PATH)/vendor_dlkm/synaptics_tcm2.ko:$(TARGET_COPY_OUT_RECOVERY)/root/vendor/lib/modules/synaptics_tcm2.ko
+
 PRODUCT_COPY_FILES += \
     $(call find-copy-subdir-files,*,$(KERNEL_PATH)/vendor_dlkm/,$(TARGET_COPY_OUT_VENDOR_DLKM)/lib/modules) \
     $(call find-copy-subdir-files,*,$(KERNEL_PATH)/vendor_ramdisk/,$(TARGET_COPY_OUT_VENDOR_RAMDISK)/lib/modules) \
