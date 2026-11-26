@@ -11,6 +11,10 @@ $(call inherit-product, device/xiaomi/sm8650-common/common.mk)
 # Get non-open-source specific aspects
 $(call inherit-product, vendor/xiaomi/houji/houji-vendor.mk)
 
+# Camera
+PRODUCT_PACKAGES += \
+    libhouji_camera_shim
+
 # Euicc
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/permissions/privapp-permissions-euiccgoogle.xml:$(TARGET_COPY_OUT_PRODUCT)/etc/permissions/privapp-permissions-euiccgoogle.xml
@@ -31,6 +35,7 @@ PRODUCT_SOONG_NAMESPACES += \
 
 # Overlays
 PRODUCT_PACKAGES += \
+    ApertureResHouji \
     FrameworksResHouji \
     HoujiEuiccOverlay \
     SettingsOverlayHouji \

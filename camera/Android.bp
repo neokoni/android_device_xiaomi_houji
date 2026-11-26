@@ -1,0 +1,21 @@
+// SPDX-License-Identifier: Apache-2.0
+
+cc_library_shared {
+    name: "libhouji_camera_shim",
+    device_specific: true,
+    compile_multilib: "64",
+    srcs: ["camera_shim.cpp"],
+    shared_libs: [
+        "libdl",
+        "liblog",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+    // The vendor CHI callback ABI has no matching source-level CFI types.
+    sanitize: {
+        cfi: false,
+    },
+}
