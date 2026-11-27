@@ -364,6 +364,9 @@ def blob_fixup_camera_reconfiguration_query(
 
 
 blob_fixups: blob_fixups_user_type = {
+    # Keep the private memory APIs used by Xiaomi debuggerd.
+    'vendor/lib64/libmidebuggerdimpl_vendor.so': blob_fixup()
+        .replace_needed('libmemunreachable.so', 'libmemunreachable-xiaomi.so'),
     (
         'odm/etc/camera/enhance_motiontuning.xml',
         'odm/etc/camera/night_motiontuning.xml',
