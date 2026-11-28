@@ -25,6 +25,11 @@ TARGET_OTA_ASSERT_DEVICE := houji,houjiin
 # Properties
 TARGET_ODM_PROP += $(DEVICE_PATH)/configs/properties/odm.prop
 
+# MiuiCamera
+ifneq ($(wildcard vendor/xiaomi/houji-camera/houji-camera-vendor.mk),)
+-include device/xiaomi/houji-camera/BoardConfig.mk
+endif
+
 # SEPolicy
 BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/vendor
 

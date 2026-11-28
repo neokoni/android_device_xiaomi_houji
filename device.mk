@@ -11,6 +11,11 @@ $(call inherit-product, device/xiaomi/sm8650-common/common.mk)
 # Get non-open-source specific aspects
 $(call inherit-product, vendor/xiaomi/houji/houji-vendor.mk)
 
+# MiuiCamera
+ifneq ($(wildcard vendor/xiaomi/houji-camera/houji-camera-vendor.mk),)
+$(call inherit-product-if-exists, device/xiaomi/houji-camera/device.mk)
+endif
+
 # Camera
 PRODUCT_PACKAGES += \
     libhouji_camera_shim
