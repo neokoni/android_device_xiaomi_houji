@@ -384,6 +384,9 @@ blob_fixups: blob_fixups_user_type = {
     ): blob_fixup()
         .add_needed('liblog.so'),
 
+    'odm/bin/hw/vendor.qti.camera.provider-service_64': blob_fixup()
+        .add_needed('libhouji_camera_shim.so'),
+
     'odm/lib64/camx.device-impl.so': blob_fixup()
         .call(blob_fixup_camera_reconfiguration_query),
 

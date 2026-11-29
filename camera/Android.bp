@@ -4,8 +4,13 @@ cc_library_shared {
     name: "libhouji_camera_shim",
     device_specific: true,
     compile_multilib: "64",
-    srcs: ["camera_shim.cpp"],
+    srcs: [
+        "camera_shim.cpp",
+        "video_fps.cpp",
+    ],
+    header_libs: ["libhardware_headers"],
     shared_libs: [
+        "libcamera_metadata",
         "libdl",
         "liblog",
     ],
