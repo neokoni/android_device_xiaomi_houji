@@ -10,7 +10,7 @@ DEVICE_PATH := device/xiaomi/houji
 include device/xiaomi/sm8650-common/BoardConfigCommon.mk
 
 # Display
-TARGET_SCREEN_DENSITY := 440
+TARGET_SCREEN_DENSITY := 467
 
 # Kernel
 TARGET_KERNEL_CONFIG += vendor/houji_GKI.config
