@@ -1376,7 +1376,6 @@ vendor/lib64/libqvr_cam_cdsp_driver_stub.so
 vendor/lib64/libqvr_cdsp_driver_stub.so
 vendor/lib64/libqvr_eyetracking_plugin.so
 vendor/lib64/libqvrcamera_client.qti.so
-vendor/lib64/libreffeature.so
 vendor/lib64/libSNPESample.so
 vendor/lib64/libsamplefilterplugin.so
 vendor/lib64/libstreamprocessor.so
