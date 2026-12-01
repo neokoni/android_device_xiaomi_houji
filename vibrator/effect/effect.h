@@ -47,5 +47,6 @@ struct effect_stream {
 };
 
 const struct effect_stream* get_effect_stream(uint32_t effect_id);
+const struct effect_stream* get_short_timed_effect_stream(uint32_t duration_ms);
 
 #endif

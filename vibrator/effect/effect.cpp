@@ -38,6 +38,7 @@
 #include <aidl/android/hardware/vibrator/Effect.h>
 #include <android-base/logging.h>
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <limits>
@@ -65,6 +66,10 @@ constexpr uint32_t kTextureTickStartSample = 98;
 constexpr uint32_t kTextureTickSamples = kDefaultPlayRateHz * 10 / 1000;
 constexpr uint32_t kTextureTickFadeSamples = kDefaultPlayRateHz * 2 / 1000;
 constexpr int32_t kTextureTickAmplitudeDivisor = 4;
+constexpr int32_t kLightTickAmplitudeDivisor = 2;
+constexpr uint32_t kShortestShapedPulseMs = 16;
+constexpr uint32_t kLongestShapedPulseMs = 24;
+constexpr int32_t kShortPulsePeak = 76;
 
 struct CachedEffect {
     CachedEffect(uint32_t id, uint32_t length, uint32_t playRateHz = kDefaultPlayRateHz)
@@ -76,6 +81,8 @@ struct CachedEffect {
 
 std::mutex sEffectMutex;
 std::unordered_map<uint32_t, std::unique_ptr<CachedEffect>> sEffectStreams;
+std::array<std::unique_ptr<CachedEffect>, kLongestShapedPulseMs - kShortestShapedPulseMs + 1>
+        sShortTimedStreams;
 
 std::unique_ptr<CachedEffect> readEffectStreamFromFile(uint32_t uniqueEffectId) {
     std::string filePath;
@@ -129,20 +136,19 @@ std::unique_ptr<CachedEffect> repeatForDoubleClick(const CachedEffect& pulse) {
     return effect;
 }
 
-std::unique_ptr<CachedEffect> makeTextureTick() {
+std::unique_ptr<CachedEffect> makeTextureTick(uint32_t effectId, int32_t amplitudeDivisor) {
     auto tick = readEffectStreamFromFile(static_cast<uint32_t>(Effect::TICK));
     if (!tick || tick->data.size() < kTextureTickStartSample + kTextureTickSamples) {
         return nullptr;
     }
 
-    auto texture = std::make_unique<CachedEffect>(static_cast<uint32_t>(Effect::TEXTURE_TICK),
-                                                  kTextureTickSamples);
+    auto texture = std::make_unique<CachedEffect>(effectId, kTextureTickSamples);
     for (uint32_t index = 0; index < kTextureTickSamples; ++index) {
         const int32_t envelope = std::min({index, kTextureTickSamples - 1 - index,
                                            kTextureTickFadeSamples});
         const int32_t sample = tick->data[kTextureTickStartSample + index];
         texture->data[index] = sample * envelope /
-                (static_cast<int32_t>(kTextureTickFadeSamples) * kTextureTickAmplitudeDivisor);
+                (static_cast<int32_t>(kTextureTickFadeSamples) * amplitudeDivisor);
     }
     return texture;
 }
@@ -189,12 +195,35 @@ std::unique_ptr<CachedEffect> makePrimitive(CompositePrimitive primitive) {
 
     auto effect = readEffectStreamFromFile(static_cast<uint32_t>(source));
     if (!effect && source == Effect::TEXTURE_TICK) {
-        effect = makeTextureTick();
+        effect = makeTextureTick(static_cast<uint32_t>(primitive), kLightTickAmplitudeDivisor);
     }
     if (effect) {
         effect->stream.effect_id = static_cast<uint32_t>(primitive);
+        if (primitive == CompositePrimitive::CLICK) {
+            for (auto& sample : effect->data) {
+                sample += sample * (128 - std::abs(sample)) / 256;
+            }
+        }
     }
     return effect;
+}
+
+std::unique_ptr<CachedEffect> makeShortTimedPulse(uint32_t durationMs) {
+    constexpr uint32_t samplesPerMs = kDefaultPlayRateHz / 1000;
+    constexpr float attackSamples = 4 * samplesPerMs;
+    constexpr float releaseSamples = 8 * samplesPerMs;
+    constexpr float radiansPerSample =
+            2 * std::numbers::pi_v<float> * kNominalResonanceHz / kDefaultPlayRateHz;
+    const uint32_t sampleCount = durationMs * samplesPerMs;
+    auto pulse = std::make_unique<CachedEffect>(0, sampleCount);
+    for (uint32_t index = 0; index < sampleCount; ++index) {
+        const float ramp = std::min({1.0f, index / attackSamples,
+                                     (sampleCount - 1 - index) / releaseSamples});
+        const float envelope = ramp * ramp * (3.0f - 2.0f * ramp);
+        pulse->data[index] = std::lround(kShortPulsePeak * envelope *
+                                        std::sin(index * radiansPerSample));
+    }
+    return pulse;
 }
 
 }  // namespace
@@ -207,11 +236,24 @@ const struct effect_stream* get_effect_stream(uint32_t effectId) {
         if (effect && effectId == static_cast<uint32_t>(Effect::DOUBLE_CLICK)) {
             effect = repeatForDoubleClick(*effect);
         } else if (!effect && effectId == static_cast<uint32_t>(Effect::TEXTURE_TICK)) {
-            effect = makeTextureTick();
+            effect = makeTextureTick(effectId, kTextureTickAmplitudeDivisor);
         } else if (!effect && (effectId & kPrimitiveMask) != 0) {
             effect = makePrimitive(static_cast<CompositePrimitive>(effectId & ~kPrimitiveMask));
         }
         entry->second = std::move(effect);
     }
     return entry->second ? &entry->second->stream : nullptr;
+}
+
+const effect_stream* get_short_timed_effect_stream(uint32_t durationMs) {
+    if (durationMs < kShortestShapedPulseMs || durationMs > kLongestShapedPulseMs) {
+        return nullptr;
+    }
+
+    std::lock_guard lock(sEffectMutex);
+    auto& pulse = sShortTimedStreams[durationMs - kShortestShapedPulseMs];
+    if (!pulse) {
+        pulse = makeShortTimedPulse(durationMs);
+    }
+    return &pulse->stream;
 }

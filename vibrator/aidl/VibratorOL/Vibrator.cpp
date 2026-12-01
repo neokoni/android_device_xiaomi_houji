@@ -220,13 +220,14 @@ bool InputFFDevice::isPresent() {
  *                    kernel driver, and the rest two parameters are used for returning
  *                    back the real playing length from kernel driver.
  */
-int InputFFDevice::play(int effectId, uint32_t timeoutMs, long *playLengthMs, int16_t magnitude) {
+int InputFFDevice::play(int effectId, uint32_t timeoutMs, long *playLengthMs, int16_t magnitude,
+                        [[maybe_unused]] const effect_stream* timedStream) {
     struct ff_effect effect;
     struct input_event play;
     int16_t data[CUSTOM_DATA_LEN] = {0, 0, 0};
     int ret;
 #ifdef USE_EFFECT_STREAM
-    const auto* stream = effectId == INVALID_VALUE ? nullptr : get_effect_stream(effectId);
+    const auto* stream = effectId == INVALID_VALUE ? timedStream : get_effect_stream(effectId);
     if (effectId != INVALID_VALUE && stream == nullptr)
         return -EINVAL;
 #endif
@@ -257,15 +258,20 @@ int InputFFDevice::play(int effectId, uint32_t timeoutMs, long *playLengthMs, in
             effect.u.periodic.magnitude = magnitude;
             effect.u.periodic.custom_data = data;
             effect.u.periodic.custom_len = sizeof(int16_t) * CUSTOM_DATA_LEN;
-#ifdef USE_EFFECT_STREAM
-            effect.u.periodic.custom_data = (int16_t *)stream;
-            effect.u.periodic.custom_len = sizeof(*stream);
-#endif
         } else {
             effect.type = FF_CONSTANT;
             effect.u.constant.level = mCurrMagnitude;
             effect.replay.length = timeoutMs;
         }
+#ifdef USE_EFFECT_STREAM
+        if (stream != nullptr) {
+            effect.type = FF_PERIODIC;
+            effect.u.periodic.waveform = FF_CUSTOM;
+            effect.u.periodic.magnitude = effectId == INVALID_VALUE ? mCurrMagnitude : magnitude;
+            effect.u.periodic.custom_data = (int16_t *)stream;
+            effect.u.periodic.custom_len = sizeof(*stream);
+        }
+#endif
 
         effect.id = mCurrAppId;
         effect.replay.delay = 0;
@@ -313,6 +319,14 @@ errout:
 }
 
 int InputFFDevice::on(int32_t timeoutMs) {
+#ifdef USE_EFFECT_STREAM
+    if (mSupportEffects) {
+        const auto* stream = get_short_timed_effect_stream(timeoutMs);
+        if (stream != nullptr && play(INVALID_VALUE, timeoutMs, nullptr, 0, stream) == 0) {
+            return 0;
+        }
+    }
+#endif
     return play(INVALID_VALUE, timeoutMs, NULL);
 }
 

@@ -38,6 +38,8 @@
 #include <mutex>
 #include <thread>
 
+struct effect_stream;
+
 namespace aidl {
 namespace android {
 namespace hardware {
@@ -82,7 +84,8 @@ public:
     bool mInExternalControl;
 
 private:
-    int play(int effectId, uint32_t timeoutMs, long *playLengthMs, int16_t magnitude = 0);
+    int play(int effectId, uint32_t timeoutMs, long *playLengthMs, int16_t magnitude = 0,
+             const effect_stream* timedStream = nullptr);
     int mVibraFd;
     int16_t mCurrAppId;
     int16_t mCurrMagnitude;
