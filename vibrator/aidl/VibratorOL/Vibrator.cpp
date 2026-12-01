@@ -35,10 +35,9 @@
 #include <log/log.h>
 #include <string.h>
 #include <unistd.h>
-#include <bits/epoll_event.h>
+#include <chrono>
 #include <cmath>
 #include <sys/ioctl.h>
-#include <sys/epoll.h>
 #include <sys/poll.h>
 #include <thread>
 
@@ -84,10 +83,7 @@ static const char HAPTICS_SYSFS[] = "/sys/class/qcom-haptics";
 
 static constexpr int32_t ComposeDelayMaxMs = 1000;
 static constexpr int32_t ComposeSizeMax = 256;
-
-enum composeEvent {
-    STOP_COMPOSE = 0,
-};
+static constexpr float kMinimumPrimitiveScale = 0.2f;
 
 InputFFDevice::InputFFDevice()
 {
@@ -224,7 +220,7 @@ bool InputFFDevice::isPresent() {
  *                    kernel driver, and the rest two parameters are used for returning
  *                    back the real playing length from kernel driver.
  */
-int InputFFDevice::play(int effectId, uint32_t timeoutMs, long *playLengthMs) {
+int InputFFDevice::play(int effectId, uint32_t timeoutMs, long *playLengthMs, int16_t magnitude) {
     struct ff_effect effect;
     struct input_event play;
     int16_t data[CUSTOM_DATA_LEN] = {0, 0, 0};
@@ -235,12 +231,11 @@ int InputFFDevice::play(int effectId, uint32_t timeoutMs, long *playLengthMs) {
         return -EINVAL;
 #endif
 
-    mtx.lock();
+    std::lock_guard lock(mtx);
     /* For QMAA compliance, return OK even if vibrator device doesn't exist */
     if (!isPresent()) {
         if (playLengthMs != NULL)
             *playLengthMs = 0;
-        mtx.unlock();
         return 0;
     }
 
@@ -259,7 +254,7 @@ int InputFFDevice::play(int effectId, uint32_t timeoutMs, long *playLengthMs) {
             data[0] = effectId;
             effect.type = FF_PERIODIC;
             effect.u.periodic.waveform = FF_CUSTOM;
-            effect.u.periodic.magnitude = mCurrMagnitude;
+            effect.u.periodic.magnitude = magnitude;
             effect.u.periodic.custom_data = data;
             effect.u.periodic.custom_len = sizeof(int16_t) * CUSTOM_DATA_LEN;
 #ifdef USE_EFFECT_STREAM
@@ -310,12 +305,10 @@ int InputFFDevice::play(int effectId, uint32_t timeoutMs, long *playLengthMs) {
         }
         mCurrAppId = INVALID_VALUE;
     }
-    mtx.unlock();
     return 0;
 
 errout:
     mCurrAppId = INVALID_VALUE;
-    mtx.unlock();
     return ret;
 }
 
@@ -336,6 +329,7 @@ int InputFFDevice::setAmplitude(uint8_t amplitude) {
     if (!isPresent())
         return 0;
 
+    std::lock_guard lock(mtx);
     tmp = amplitude * STRONG_MAGNITUDE / 255;
     ie.type = EV_FF;
     ie.code = FF_GAIN;
@@ -359,35 +353,26 @@ int InputFFDevice::playEffect(int effectId, EffectStrength es, long *playLengthM
 
     switch (es) {
     case EffectStrength::LIGHT:
-        mCurrMagnitude = LIGHT_MAGNITUDE;
-        break;
+        return play(effectId, INVALID_VALUE, playLengthMs, LIGHT_MAGNITUDE);
     case EffectStrength::MEDIUM:
-        mCurrMagnitude = MEDIUM_MAGNITUDE;
-        break;
+        return play(effectId, INVALID_VALUE, playLengthMs, MEDIUM_MAGNITUDE);
     case EffectStrength::STRONG:
-        mCurrMagnitude = STRONG_MAGNITUDE;
-        break;
+        return play(effectId, INVALID_VALUE, playLengthMs, STRONG_MAGNITUDE);
     default:
         return -1;
     }
-
-    return play(effectId, INVALID_VALUE, playLengthMs);
 }
 
 int InputFFDevice::playPrimitive(int primitiveId, float amplitude, long *playLengthMs) {
-    int32_t tmp;
-    int ret = 0;
-
     if (primitiveId > MAX_PATTERN_ID) {
         ALOGE("primitive id %d exceeds %d", primitiveId, MAX_PATTERN_ID);
         return -1;
     }
 
     primitiveId |= PRIMITIVE_ID_MASK;
-    tmp = (uint8_t)(amplitude * 0xff) * STRONG_MAGNITUDE / 255;
-    mCurrMagnitude = tmp;
-
-    ret = play(primitiveId, INVALID_VALUE, playLengthMs);
+    const auto magnitude = static_cast<int16_t>(std::lround(
+            std::lerp(kMinimumPrimitiveScale, 1.0f, amplitude) * STRONG_MAGNITUDE));
+    const int ret = play(primitiveId, INVALID_VALUE, playLengthMs, magnitude);
     if (ret != 0)
         ALOGE("Failed to play primitive %d", primitiveId);
 
@@ -508,64 +493,17 @@ static bool is_VI_sense_supported() {
     return atoi(visense);
 }
 
-VibratorOL::VibratorOL() {
-    struct epoll_event ev;
-
-    mSupportVISense = is_VI_sense_supported();
-
-    epollfd = INVALID_VALUE;
-    pipefd[0] = INVALID_VALUE;
-    pipefd[1] = INVALID_VALUE;
-    inComposition = false;
-
-    if (!ff.mSupportEffects)
-        return;
-
-    if (pipe(pipefd)) {
-        ALOGE("Failed to get pipefd error=%d", errno);
-        return;
-    }
-
-    epollfd = epoll_create1(0);
-    if (epollfd < 0) {
-        ALOGE("Failed to create epoll fd error=%d", errno);
-        goto pipefd_close;
-    }
-
-    ev.events = EPOLLIN;
-    ev.data.fd = pipefd[0];
-
-    if (epoll_ctl(epollfd, EPOLL_CTL_ADD, pipefd[0], &ev) == -1) {
-        ALOGE("Failed to add pipefd to epoll ctl error=%d", errno);
-        goto epollfd_close;
-    }
-
-    return;
-
-epollfd_close:
-    close(epollfd);
-    epollfd = INVALID_VALUE;
-pipefd_close:
-    close(pipefd[0]);
-    close(pipefd[1]);
-    pipefd[0] = INVALID_VALUE;
-    pipefd[1] = INVALID_VALUE;
-}
+VibratorOL::VibratorOL() : mSupportVISense(is_VI_sense_supported()) {}
 
 VibratorOL::~VibratorOL() {
-    if (epollfd != INVALID_VALUE)
-        close(epollfd);
-    if (pipefd[0] != INVALID_VALUE)
-        close(pipefd[0]);
-    if (pipefd[1] != INVALID_VALUE)
-        close(pipefd[1]);
+    stopComposition();
 }
 
 [[maybe_unused]] static int getPrimitiveDurationFromSysfs(uint32_t primitive_id,
                                                          int32_t* durationMs);
 
 bool VibratorOL::supportsComposition() {
-    if (ledVib.mDetected || !ff.mSupportEffects || epollfd == INVALID_VALUE)
+    if (ledVib.mDetected || !ff.mSupportEffects)
         return false;
 
 #ifdef USE_EFFECT_STREAM
@@ -607,30 +545,21 @@ ndk::ScopedAStatus VibratorOL::getCapabilities(int32_t* _aidl_return) {
 }
 
 ndk::ScopedAStatus VibratorOL::off() {
-    int ret;
-    int composeEven = STOP_COMPOSE;
+    std::lock_guard lock(mPlaybackMutex);
+    stopComposition();
 
     ALOGD("QTI Vibrator off");
-    if (ledVib.mDetected)
-        ret = ledVib.off();
-    else
-        ret = ff.off();
+    const int ret = ledVib.mDetected ? ledVib.off() : ff.off();
     if (ret != 0)
         return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_SERVICE_SPECIFIC));
-
-    if (inComposition) {
-        ret = write(pipefd[1], &composeEven, sizeof(composeEven));
-        if (ret < 0) {
-            ALOGE("Failed to send STOP_COMPOSE event");
-            return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_SERVICE_SPECIFIC));
-        }
-    }
 
     return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus VibratorOL::on(int32_t timeoutMs,
                                 const std::shared_ptr<IVibratorCallback>& callback) {
+    std::lock_guard lock(mPlaybackMutex);
+    stopComposition();
     int ret;
 
     if (ledVib.mIsLdo) {
@@ -689,6 +618,8 @@ ndk::ScopedAStatus VibratorOL::perform(Effect effect, EffectStrength es, const s
     if (es != EffectStrength::LIGHT && es != EffectStrength::MEDIUM && es != EffectStrength::STRONG)
         return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
 
+    std::lock_guard lock(mPlaybackMutex);
+    stopComposition();
     ret = ff.playEffect((static_cast<int>(effect)), es, &playLengthMs);
     if (ret != 0)
         return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_SERVICE_SPECIFIC));
@@ -747,9 +678,10 @@ ndk::ScopedAStatus VibratorOL::setAmplitude(float amplitude) {
 
     ALOGD("Vibrator set amplitude: %f", amplitude);
 
-    if (amplitude <= 0.0f || amplitude > 1.0f)
+    if (!std::isfinite(amplitude) || amplitude <= 0.0f || amplitude > 1.0f)
         return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_ILLEGAL_ARGUMENT));
 
+    std::lock_guard lock(mPlaybackMutex);
     if (ff.mInExternalControl)
         return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
 
@@ -769,6 +701,9 @@ ndk::ScopedAStatus VibratorOL::setExternalControl(bool enabled) {
     if (!ff.mSupportExternalControl)
         return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
 
+    std::lock_guard lock(mPlaybackMutex);
+    if (enabled)
+        stopComposition();
     ff.mInExternalControl = enabled;
     return ndk::ScopedAStatus::ok();
 }
@@ -903,157 +838,77 @@ ndk::ScopedAStatus VibratorOL::getPrimitiveDuration(CompositePrimitive primitive
     return ndk::ScopedAStatus::ok();
 }
 
-void VibratorOL::composePlayThread(VibratorOL *vibrator,
-                            const std::vector<CompositeEffect>& composite,
-                            const std::shared_ptr<IVibratorCallback>& callback){
-    struct epoll_event events;
-    long playLengthMs = 0;
-    int nfd = 0;
-    int status = 0;
-    int ret = 0;
+void VibratorOL::stopComposition() {
+    if (!mCompositionThread.joinable())
+        return;
 
-    ALOGD("start a new thread for composeEffect");
-    for (auto& e : composite) {
-        if (e.delayMs) {
-            nfd = epoll_wait(vibrator->epollfd, &events, 1, e.delayMs);
-            if ((nfd == -1) && (errno != EINTR)) {
-                ALOGE("Failed to wait delayMs, error=%d", errno);
-                break;
-            }
+    {
+        std::lock_guard lock(mCompositionMutex);
+        mCompositionCancelled = true;
+    }
+    mCompositionChanged.notify_one();
+    mCompositionThread.join();
+}
 
-            if (nfd > 0) {
-                /* It's supposed that STOP_COMPOSE command is received so quit the composition */
-                ret = read(vibrator->pipefd[0], &status, sizeof(int));
-                if (ret < 0) {
-                    ALOGE("Failed to read stop status from pipe(delayMs), status = %d", status);
-                    break;
-                }
-                if (status == STOP_COMPOSE)
-                    break;
-            }
-        }
+void VibratorOL::playComposition(const std::vector<CompositeEffect>& composite,
+                                 const std::shared_ptr<IVibratorCallback>& callback) {
+    std::unique_lock lock(mCompositionMutex);
+    auto waitForCancellation = [&](long durationMs) {
+        return mCompositionCancelled ||
+                (durationMs > 0 && mCompositionChanged.wait_for(
+                        lock, std::chrono::milliseconds(durationMs),
+                        [this] { return mCompositionCancelled; }));
+    };
 
-        if (e.primitive == CompositePrimitive::NOOP)
+    for (const auto& effect : composite) {
+        if (waitForCancellation(effect.delayMs))
+            break;
+        if (effect.primitive == CompositePrimitive::NOOP)
             continue;
 
-        if (vibrator->ff.playPrimitive(static_cast<int>(e.primitive), e.scale, &playLengthMs) != 0)
+        long durationMs = 0;
+        if (ff.playPrimitive(static_cast<int>(effect.primitive), effect.scale, &durationMs) != 0)
             break;
-        nfd = epoll_wait(vibrator->epollfd, &events, 1, playLengthMs);
-        if (nfd == -1 && (errno != EINTR)) {
-            ALOGE("Failed to wait sleep playLengthMs, error=%d", errno);
+        const bool cancelled = waitForCancellation(durationMs);
+        if (ff.off() != 0 || cancelled)
             break;
-        }
-
-        if (nfd > 0) {
-            /* It's supposed that STOP_COMPOSE command is received so quit the composition */
-            ret = read(vibrator->pipefd[0], &status, sizeof(int));
-            if (ret < 0) {
-                ALOGE("Failed to read stop status from pipe(playLengthMs), status = %d", status);
-                break;
-            }
-            if (status == STOP_COMPOSE) {
-
-                /*
-                 * There is a corner case that the off() command could be executed in
-                 * main thread before the primitive play is triggered in the child thread,
-                 * such as, when playing a very short primitive effect while the system is
-                 * pretty busy (one example is enabling all kernel console log after executed
-                 * "echo Y > /sys/module/printk/parameters/ignore_loglevel"), the child thread
-                 * may not be able to schedule out for running before the main thread times out
-                 * on the primitive duration and sent the off() command, there won't be any
-                 * off() command coming again to stop the primitive effect after it's triggered.
-                 *
-                 * However, the primitive could be played out and stopped automatically but the
-                 * haptics driver does expect an explicit off() command to restore HW/SW logic
-                 * after that, so call it here. It would result a redundant off() command in
-                 * normal case but it won't do any harm because it would be ignored and not sent
-                 * to haptics driver because of an invalid mCurrAppId. It would also result in the
-                 * primitive effect to stop immediately right after it's triggered in such
-                 * corner case. But considering the main thread has stopped it before off() is
-                 * called here, take this as a limitation and it is expected not playing the
-                 * vibration out.
-                 */
-
-                vibrator->ff.off();
-                break;
-            }
-        }
     }
 
-    ALOGD("Notifying composite complete, playlength= %ld", playLengthMs);
-    if (callback)
-        callback->onComplete();
-
-    vibrator->inComposition = false;
+    lock.unlock();
+    if (callback && !callback->onComplete().isOk())
+        ALOGE("Failed to call composition onComplete");
 }
 
 ndk::ScopedAStatus VibratorOL::compose(const std::vector<CompositeEffect>& composite,
                                      const std::shared_ptr<IVibratorCallback>& callback) {
-    int status, nfd = 0, durationMs = 0, timeoutMs = 0;
-    struct epoll_event events;
-
-    if (!supportsComposition())
-        return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
-
-    if (composite.size() > ComposeSizeMax) {
-        return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
-    }
-
     std::vector<CompositePrimitive> supported;
     getSupportedPrimitives(&supported);
+    if (supported.empty())
+        return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+    if (composite.size() > ComposeSizeMax)
+        return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
 
-    for (auto& e : composite) {
-        if (e.delayMs < 0 || e.delayMs > ComposeDelayMaxMs) {
+    for (const auto& effect : composite) {
+        if (effect.delayMs < 0 || effect.delayMs > ComposeDelayMaxMs ||
+            !std::isfinite(effect.scale) || effect.scale < 0.0f || effect.scale > 1.0f) {
             return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
         }
-        if (!std::isfinite(e.scale) || e.scale < 0.0f || e.scale > 1.0f) {
-            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
-        }
-        if (std::find(supported.begin(), supported.end(), e.primitive) == supported.end()) {
+        if (std::find(supported.begin(), supported.end(), effect.primitive) == supported.end()) {
             return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
         }
-
-        auto durationStatus = getPrimitiveDuration(e.primitive, &durationMs);
-        if (!durationStatus.isOk())
-            return durationStatus;
-        timeoutMs += durationMs + e.delayMs;
     }
 
-    /*
-     * wait for 2 times of the play length timeout to make sure last play has been
-     * terminated successfully.
-     */
-    timeoutMs = (timeoutMs + 10) * 2;
-    /* Stop previous composition if it has not yet been completed */
-    if (inComposition) {
-        ALOGD("Last composePlayThread has not done yet, stop it manually");
-        off();
+    std::lock_guard lock(mPlaybackMutex);
+    if (ff.mInExternalControl)
+        return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
 
-        while (inComposition && timeoutMs--)
-            usleep(1000);
+    stopComposition();
+    const int ret = ff.off();
+    if (ret != 0)
+        return ndk::ScopedAStatus::fromServiceSpecificError(ret);
 
-        if (timeoutMs == 0) {
-            ALOGE("wait for last composePlayThread done timeout");
-            return ndk::ScopedAStatus::fromExceptionCode(EX_SERVICE_SPECIFIC);
-        }
-    }
-
-    /* Read the pipe again to remove any stale data before triggering a new play */
-    nfd = epoll_wait(epollfd, &events, 1, 0);
-    if (nfd == -1 && (errno != EINTR)) {
-        ALOGE("Failed to wait sleep playLengthMs, error=%d", errno);
-        return ndk::ScopedAStatus::fromExceptionCode(EX_SERVICE_SPECIFIC);
-    }
-    if (nfd > 0) {
-        ALOGD("A stale event is cached in the pipe, remove it");
-        read(pipefd[0], &status, sizeof(int));
-    }
-
-    inComposition = true;
-    composeThread = std::thread(composePlayThread, this, composite, callback);
-    composeThread.detach();
-
-    ALOGD("trigger composition successfully");
+    mCompositionCancelled = false;
+    mCompositionThread = std::thread(&VibratorOL::playComposition, this, composite, callback);
     return ndk::ScopedAStatus::ok();
 }
 

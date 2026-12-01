@@ -34,13 +34,16 @@
 
 #define LOG_TAG "libqtivibratoreffect.xiaomi"
 
+#include <aidl/android/hardware/vibrator/CompositePrimitive.h>
 #include <aidl/android/hardware/vibrator/Effect.h>
 #include <android-base/logging.h>
 #include <algorithm>
+#include <cmath>
 #include <fstream>
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <numbers>
 #include <string>
 #include <unordered_map>
 #include <vector>
@@ -49,10 +52,13 @@
 
 namespace {
 
+using aidl::android::hardware::vibrator::CompositePrimitive;
 using aidl::android::hardware::vibrator::Effect;
 
 const uint32_t kDefaultPlayRateHz = 24000;
 const uint32_t kHeavyClickPlayRateHz = 16000;
+constexpr uint32_t kNominalResonanceHz = 170;
+constexpr uint32_t kLowTickFrequencyHz = 150;
 const uint16_t kPrimitiveMask = (1 << 15);
 const uint32_t kMaxFifoSamples = std::numeric_limits<uint32_t>::max() / 1000;
 constexpr uint32_t kTextureTickStartSample = 98;
@@ -141,6 +147,56 @@ std::unique_ptr<CachedEffect> makeTextureTick() {
     return texture;
 }
 
+std::unique_ptr<CachedEffect> makePrimitivePulse(CompositePrimitive primitive, uint32_t frequencyHz,
+                                                 uint32_t cycles, float attackFraction,
+                                                 int32_t peak) {
+    const uint32_t sampleCount = (kDefaultPlayRateHz * cycles + frequencyHz / 2) / frequencyHz;
+    auto effect = std::make_unique<CachedEffect>(static_cast<uint32_t>(primitive), sampleCount);
+    const float radiansPerSample = 2 * std::numbers::pi_v<float> * frequencyHz / kDefaultPlayRateHz;
+    for (uint32_t index = 0; index < sampleCount; ++index) {
+        const float position = static_cast<float>(index) / (sampleCount - 1);
+        const float ramp = std::min(position / attackFraction,
+                                    (1.0f - position) / (1.0f - attackFraction));
+        const float envelope = ramp * ramp * (3.0f - 2.0f * ramp);
+        effect->data[index] = std::lround(peak * envelope * std::sin(index * radiansPerSample));
+    }
+    return effect;
+}
+
+std::unique_ptr<CachedEffect> makePrimitive(CompositePrimitive primitive) {
+    Effect source;
+    switch (primitive) {
+        case CompositePrimitive::CLICK:
+            source = Effect::CLICK;
+            break;
+        case CompositePrimitive::THUD:
+            source = Effect::THUD;
+            break;
+        case CompositePrimitive::LIGHT_TICK:
+            source = Effect::TEXTURE_TICK;
+            break;
+        case CompositePrimitive::QUICK_RISE:
+            return makePrimitivePulse(primitive, kNominalResonanceHz, 3, 0.75f, 90);
+        case CompositePrimitive::SLOW_RISE:
+            return makePrimitivePulse(primitive, kNominalResonanceHz, 7, 0.85f, 90);
+        case CompositePrimitive::QUICK_FALL:
+            return makePrimitivePulse(primitive, kNominalResonanceHz, 3, 0.20f, 90);
+        case CompositePrimitive::LOW_TICK:
+            return makePrimitivePulse(primitive, kLowTickFrequencyHz, 2, 0.35f, 36);
+        default:
+            return nullptr;
+    }
+
+    auto effect = readEffectStreamFromFile(static_cast<uint32_t>(source));
+    if (!effect && source == Effect::TEXTURE_TICK) {
+        effect = makeTextureTick();
+    }
+    if (effect) {
+        effect->stream.effect_id = static_cast<uint32_t>(primitive);
+    }
+    return effect;
+}
+
 }  // namespace
 
 const struct effect_stream* get_effect_stream(uint32_t effectId) {
@@ -152,6 +208,8 @@ const struct effect_stream* get_effect_stream(uint32_t effectId) {
             effect = repeatForDoubleClick(*effect);
         } else if (!effect && effectId == static_cast<uint32_t>(Effect::TEXTURE_TICK)) {
             effect = makeTextureTick();
+        } else if (!effect && (effectId & kPrimitiveMask) != 0) {
+            effect = makePrimitive(static_cast<CompositePrimitive>(effectId & ~kPrimitiveMask));
         }
         entry->second = std::move(effect);
     }

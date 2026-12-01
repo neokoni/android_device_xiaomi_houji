@@ -34,8 +34,9 @@
 #pragma once
 
 #include <aidl/android/hardware/vibrator/BnVibrator.h>
-#include <thread>
+#include <condition_variable>
 #include <mutex>
+#include <thread>
 
 namespace aidl {
 namespace android {
@@ -81,7 +82,7 @@ public:
     bool mInExternalControl;
 
 private:
-    int play(int effectId, uint32_t timeoutMs, long *playLengthMs);
+    int play(int effectId, uint32_t timeoutMs, long *playLengthMs, int16_t magnitude = 0);
     int mVibraFd;
     int16_t mCurrAppId;
     int16_t mCurrMagnitude;
@@ -141,13 +142,14 @@ public:
                                const std::shared_ptr<IVibratorCallback> &callback) override;
 private:
     bool supportsComposition();
-    static void composePlayThread(VibratorOL *vibrator,
-                        const std::vector<CompositeEffect>& composite,
-                        const std::shared_ptr<IVibratorCallback>& callback);
-    std::thread composeThread;
-    int epollfd;
-    int pipefd[2];
-    std::atomic<bool> inComposition;
+    void stopComposition();
+    void playComposition(const std::vector<CompositeEffect>& composite,
+                         const std::shared_ptr<IVibratorCallback>& callback);
+    std::mutex mPlaybackMutex;
+    std::mutex mCompositionMutex;
+    std::condition_variable mCompositionChanged;
+    std::thread mCompositionThread;
+    bool mCompositionCancelled = false;
 };
 
 }  // namespace vibrator
