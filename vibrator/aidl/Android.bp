@@ -1,0 +1,83 @@
+Common_CFlags = ["-Wall"]
+Common_CFlags += ["-Werror"]
+
+cc_library_shared {
+    name: "vendor.qti.hardware.vibrator.impl.houji",
+    vendor: true,
+    cflags: Common_CFlags + select(soong_config_variable("houji_vibrator", "use_libpalclient"), {
+        true: ["-DUSE_LIBPALCLIENT"],
+        default: [],
+    }),
+    srcs: [
+        "Vibrator.cpp",
+    ],
+    shared_libs: [
+        "libcutils",
+        "libutils",
+        "liblog",
+        "libbinder_ndk",
+        "android.hardware.vibrator-V2-ndk",
+        "vendor.qti.hardware.vibratorOL.impl.houji",
+        "vendor.qti.hardware.vibratorSel.impl.houji",
+    ] + select(soong_config_variable("houji_vibrator", "use_libpalclient"), {
+        true: ["vendor.qti.hardware.vibratorCL.impl.houji"],
+        default: [],
+    }),
+    export_include_dirs: ["include"],
+    include_dirs: [
+        "external/expat/lib",
+    ],
+}
+
+cc_binary {
+    name: "vendor.qti.hardware.vibrator.service.houji",
+    vendor: true,
+    relative_install_path: "hw",
+    overrides: ["vendor.qti.hardware.vibrator.service"],
+    init_rc: ["vendor.qti.hardware.vibrator.service.houji.rc"],
+    vintf_fragments: [
+        "vendor.qti.hardware.vibrator.service.houji.xml",
+    ],
+    cflags: Common_CFlags,
+    srcs: [
+        "service.cpp",
+    ],
+    shared_libs: [
+        "libcutils",
+        "libutils",
+        "libbase",
+        "libbinder_ndk",
+        "android.hardware.vibrator-V2-ndk",
+        "vendor.qti.hardware.vibrator.impl.houji",
+    ],
+}
+
+cc_fuzz {
+    name: "vendor.qti.hardware.vibrator-service.aidl_fuzzer.houji",
+    vendor: true,
+
+    shared_libs: [
+        "liblog",
+        "libbase",
+        "libutils",
+        "libcutils",
+        "libbinder",
+        "libbinder_ndk",
+        "android.hardware.vibrator-V2-ndk",
+        "vendor.qti.hardware.vibrator.impl.houji",
+    ],
+
+    static_libs: [
+        "libbinder_random_parcel",
+    ],
+
+    srcs: [
+        "fuzzer.cpp",
+    ],
+
+    cflags: [
+        "-Wno-unused-parameter",
+        "-Wno-unused-variable",
+        "-fexceptions",
+    ],
+}

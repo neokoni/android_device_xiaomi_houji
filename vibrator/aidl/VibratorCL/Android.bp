@@ -1,0 +1,31 @@
+COMMON_CFLAGS = ["-Wall"]
+COMMON_CFLAGS += ["-Werror"]
+
+cc_library_shared {
+    name: "vendor.qti.hardware.vibratorCL.impl.houji",
+    enabled: select(soong_config_variable("houji_vibrator", "use_libpalclient"), {
+        true: true,
+        default: false,
+    }),
+    cflags: COMMON_CFLAGS,
+    vendor: true,
+    srcs: ["Vibrator.cpp"],
+    header_libs: select(soong_config_variable("houji_vibrator", "libpalclient_namespace"), {
+        any @ value: [
+            "//" + value + ":libspf-headers",
+            "//" + value + ":libarosal_headers",
+            "//" + value + ":libarpal_headers",
+        ],
+        default: [],
+    }),
+
+    shared_libs: [
+        "android.hardware.vibrator-V2-ndk",
+        "libbinder_ndk",
+        "liblog",
+    ] + select(soong_config_variable("houji_vibrator", "libpalclient_namespace"), {
+        any @ value: ["//" + value + ":libpalclient"],
+        default: [],
+    }),
+    export_include_dirs: ["."],
+}

@@ -1,0 +1,21 @@
+cc_library_shared {
+    name: "vendor.qti.hardware.vibratorOL.impl.houji",
+    vendor: true,
+    cflags: Common_CFlags + ["-DUSE_EFFECT_STREAM"],
+    srcs: [
+        "Vibrator.cpp",
+        "VibratorOffload.cpp",
+    ],
+    shared_libs: [
+        "libcutils",
+        "libutils",
+        "liblog",
+        "libqtivibratoreffectoffload.houji",
+        "libbinder_ndk",
+        "android.hardware.vibrator-V2-ndk",
+        "libqtivibratoreffect.xiaomi.houji",
+    ],
+    header_libs: [
+        "libqtivibratoreffect_headers.houji",
+    ],
+}
