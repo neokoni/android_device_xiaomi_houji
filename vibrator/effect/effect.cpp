@@ -69,7 +69,7 @@ constexpr int32_t kTextureTickAmplitudeDivisor = 4;
 constexpr int32_t kLightTickAmplitudeDivisor = 2;
 constexpr uint32_t kShortestShapedPulseMs = 16;
 constexpr uint32_t kLongestShapedPulseMs = 24;
-constexpr int32_t kShortPulsePeak = 76;
+constexpr int32_t kShortPulsePeak = 94;
 
 struct CachedEffect {
     CachedEffect(uint32_t id, uint32_t length, uint32_t playRateHz = kDefaultPlayRateHz)
@@ -210,15 +210,17 @@ std::unique_ptr<CachedEffect> makePrimitive(CompositePrimitive primitive) {
 
 std::unique_ptr<CachedEffect> makeShortTimedPulse(uint32_t durationMs) {
     constexpr uint32_t samplesPerMs = kDefaultPlayRateHz / 1000;
-    constexpr float attackSamples = 4 * samplesPerMs;
-    constexpr float releaseSamples = 8 * samplesPerMs;
+    constexpr uint32_t tapSamples = 9 * samplesPerMs;
+    constexpr float attackSamples = 1.5f * samplesPerMs;
+    constexpr float releaseSamples = 3 * samplesPerMs;
     constexpr float radiansPerSample =
             2 * std::numbers::pi_v<float> * kNominalResonanceHz / kDefaultPlayRateHz;
     const uint32_t sampleCount = durationMs * samplesPerMs;
     auto pulse = std::make_unique<CachedEffect>(0, sampleCount);
-    for (uint32_t index = 0; index < sampleCount; ++index) {
+    static_assert(tapSamples <= kShortestShapedPulseMs * samplesPerMs);
+    for (uint32_t index = 0; index < tapSamples; ++index) {
         const float ramp = std::min({1.0f, index / attackSamples,
-                                     (sampleCount - 1 - index) / releaseSamples});
+                                     (tapSamples - 1 - index) / releaseSamples});
         const float envelope = ramp * ramp * (3.0f - 2.0f * ramp);
         pulse->data[index] = std::lround(kShortPulsePeak * envelope *
                                         std::sin(index * radiansPerSample));
