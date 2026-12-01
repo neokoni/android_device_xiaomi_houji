@@ -36,6 +36,7 @@
 #include <string.h>
 #include <unistd.h>
 #include <bits/epoll_event.h>
+#include <cmath>
 #include <sys/ioctl.h>
 #include <sys/epoll.h>
 #include <sys/poll.h>
@@ -229,7 +230,9 @@ int InputFFDevice::play(int effectId, uint32_t timeoutMs, long *playLengthMs) {
     int16_t data[CUSTOM_DATA_LEN] = {0, 0, 0};
     int ret;
 #ifdef USE_EFFECT_STREAM
-    const struct effect_stream *stream;
+    const auto* stream = effectId == INVALID_VALUE ? nullptr : get_effect_stream(effectId);
+    if (effectId != INVALID_VALUE && stream == nullptr)
+        return -EINVAL;
 #endif
 
     mtx.lock();
@@ -260,11 +263,8 @@ int InputFFDevice::play(int effectId, uint32_t timeoutMs, long *playLengthMs) {
             effect.u.periodic.custom_data = data;
             effect.u.periodic.custom_len = sizeof(int16_t) * CUSTOM_DATA_LEN;
 #ifdef USE_EFFECT_STREAM
-            stream = get_effect_stream(effectId);
-            if (stream != NULL) {
-                effect.u.periodic.custom_data = (int16_t *)stream;
-                effect.u.periodic.custom_len = sizeof(*stream);
-            }
+            effect.u.periodic.custom_data = (int16_t *)stream;
+            effect.u.periodic.custom_len = sizeof(*stream);
 #endif
         } else {
             effect.type = FF_CONSTANT;
@@ -283,10 +283,10 @@ int InputFFDevice::play(int effectId, uint32_t timeoutMs, long *playLengthMs) {
 
         mCurrAppId = effect.id;
         if (effectId != INVALID_VALUE && playLengthMs != NULL) {
-            *playLengthMs = data[1] * 1000 + data[2];
 #ifdef USE_EFFECT_STREAM
-            if (stream != NULL && stream->play_rate_hz != 0)
-                *playLengthMs = ((stream->length * 1000) / stream->play_rate_hz) + 1;
+            *playLengthMs = stream->durationMs();
+#else
+            *playLengthMs = data[1] * 1000 + data[2];
 #endif
         }
 
@@ -298,8 +298,7 @@ int InputFFDevice::play(int effectId, uint32_t timeoutMs, long *playLengthMs) {
         ret = TEMP_FAILURE_RETRY(write(mVibraFd, (const void*)&play, sizeof(play)));
         if (ret == -1) {
             ALOGE("write failed, errno = %d\n", -errno);
-            ret = TEMP_FAILURE_RETRY(ioctl(mVibraFd, EVIOCRMFF, mCurrAppId));
-            if (ret == -1)
+            if (TEMP_FAILURE_RETRY(ioctl(mVibraFd, EVIOCRMFF, mCurrAppId)) == -1)
                 ALOGE("ioctl EVIOCRMFF failed, errno = %d", -errno);
             goto errout;
         }
@@ -562,7 +561,28 @@ VibratorOL::~VibratorOL() {
         close(pipefd[1]);
 }
 
-static int getPrimitiveDurationFromSysfs(uint32_t primitive_id, int32_t* durationMs);
+[[maybe_unused]] static int getPrimitiveDurationFromSysfs(uint32_t primitive_id,
+                                                         int32_t* durationMs);
+
+bool VibratorOL::supportsComposition() {
+    if (ledVib.mDetected || !ff.mSupportEffects || epollfd == INVALID_VALUE)
+        return false;
+
+#ifdef USE_EFFECT_STREAM
+    constexpr CompositePrimitive required[] = {
+        CompositePrimitive::CLICK, CompositePrimitive::QUICK_RISE,
+        CompositePrimitive::SLOW_RISE, CompositePrimitive::QUICK_FALL,
+        CompositePrimitive::LIGHT_TICK, CompositePrimitive::LOW_TICK,
+    };
+    return std::all_of(std::begin(required), std::end(required), [](CompositePrimitive primitive) {
+        return get_effect_stream(static_cast<int32_t>(primitive) | PRIMITIVE_ID_MASK) != nullptr;
+    });
+#else
+    int32_t durationMs = 0;
+    return getPrimitiveDurationFromSysfs(static_cast<uint32_t>(CompositePrimitive::CLICK),
+                                         &durationMs) == 0 && durationMs > 0;
+#endif
+}
 
 ndk::ScopedAStatus VibratorOL::getCapabilities(int32_t* _aidl_return) {
     *_aidl_return = IVibrator::CAP_ON_CALLBACK;
@@ -576,16 +596,7 @@ ndk::ScopedAStatus VibratorOL::getCapabilities(int32_t* _aidl_return) {
         *_aidl_return |= IVibrator::CAP_AMPLITUDE_CONTROL;
     if (ff.mSupportEffects) {
         *_aidl_return |= IVibrator::CAP_PERFORM_CALLBACK;
-#ifndef USE_EFFECT_STREAM
-        int32_t primitiveDuration = 0;
-        uint32_t primitiveId = static_cast<uint32_t>(CompositePrimitive::CLICK);
-        getPrimitiveDurationFromSysfs(primitiveId, &primitiveDuration);
-        if (primitiveDuration != 0)
-#else
-        std::vector<CompositePrimitive> supportedPrimitives;
-        getSupportedPrimitives(&supportedPrimitives);
-        if (supportedPrimitives.size() > 0)
-#endif
+        if (supportsComposition())
             *_aidl_return |= IVibrator::CAP_COMPOSE_EFFECTS;
     }
     if (ff.mSupportExternalControl)
@@ -654,25 +665,26 @@ ndk::ScopedAStatus VibratorOL::perform(Effect effect, EffectStrength es, const s
     long playLengthMs;
     int ret;
 
-    if (ledVib.mDetected)
+    if (ledVib.mDetected || !ff.mSupportEffects)
         return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
 
     ALOGD("Vibrator perform effect %d", effect);
 
+#ifdef USE_EFFECT_STREAM
+    if (effect < Effect::CLICK || effect > Effect::TEXTURE_TICK ||
+        !get_effect_stream(static_cast<uint32_t>(effect))) {
+        return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+    }
+#else
     if (Offload.mEnabled == 1) {
          if ((effect < Effect::CLICK) ||
              ((effect > Effect::HEAVY_CLICK) && (effect < Effect::RINGTONE_12)) ||
              (effect > Effect::RINGTONE_15))
              return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
+    } else if (effect < Effect::CLICK || effect > Effect::HEAVY_CLICK) {
+        return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
     }
-    else {
-#ifndef USE_EFFECT_STREAM
-         if (effect < Effect::CLICK || effect > Effect::HEAVY_CLICK)
-#else
-         if (!get_effect_stream(static_cast<int32_t>(effect)))
 #endif
-             return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
-    }
 
     if (es != EffectStrength::LIGHT && es != EffectStrength::MEDIUM && es != EffectStrength::STRONG)
         return ndk::ScopedAStatus(AStatus_fromExceptionCode(EX_UNSUPPORTED_OPERATION));
@@ -695,16 +707,17 @@ ndk::ScopedAStatus VibratorOL::perform(Effect effect, EffectStrength es, const s
 }
 
 ndk::ScopedAStatus VibratorOL::getSupportedEffects(std::vector<Effect>* _aidl_return) {
-    if (ledVib.mDetected)
+    _aidl_return->clear();
+    if (ledVib.mDetected || !ff.mSupportEffects)
         return ndk::ScopedAStatus::ok();
 
+#ifndef USE_EFFECT_STREAM
     if (Offload.mEnabled == 1) {
         *_aidl_return = {Effect::CLICK, Effect::DOUBLE_CLICK, Effect::TICK, Effect::THUD,
                          Effect::POP, Effect::HEAVY_CLICK, Effect::RINGTONE_12,
                          Effect::RINGTONE_13, Effect::RINGTONE_14, Effect::RINGTONE_15};
         return ndk::ScopedAStatus::ok();
     }
-#ifndef USE_EFFECT_STREAM
     *_aidl_return = {Effect::CLICK, Effect::DOUBLE_CLICK, Effect::TICK, Effect::THUD,
                      Effect::POP, Effect::HEAVY_CLICK};
 #else
@@ -761,16 +774,24 @@ ndk::ScopedAStatus VibratorOL::setExternalControl(bool enabled) {
 }
 
 ndk::ScopedAStatus VibratorOL::getCompositionDelayMax(int32_t* maxDelayMs) {
+    if (!supportsComposition())
+        return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
     *maxDelayMs = ComposeDelayMaxMs;
     return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus VibratorOL::getCompositionSizeMax(int32_t* maxSize) {
+    if (!supportsComposition())
+        return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
     *maxSize = ComposeSizeMax;
     return ndk::ScopedAStatus::ok();
 }
 
 ndk::ScopedAStatus VibratorOL::getSupportedPrimitives(std::vector<CompositePrimitive>* supported) {
+    supported->clear();
+    if (!supportsComposition())
+        return ndk::ScopedAStatus::ok();
+
 #ifndef USE_EFFECT_STREAM
     *supported =  {
         CompositePrimitive::NOOP,   CompositePrimitive::CLICK,
@@ -780,7 +801,8 @@ ndk::ScopedAStatus VibratorOL::getSupportedPrimitives(std::vector<CompositePrimi
         CompositePrimitive::LOW_TICK,
     };
 #else
-    for (int32_t primitiveId = static_cast<int32_t>(CompositePrimitive::NOOP);
+    supported->push_back(CompositePrimitive::NOOP);
+    for (int32_t primitiveId = static_cast<int32_t>(CompositePrimitive::CLICK);
          primitiveId <= static_cast<int32_t>(CompositePrimitive::LOW_TICK);
          primitiveId++) {
         const struct effect_stream *stream;
@@ -857,29 +879,24 @@ close_fd:
 
 ndk::ScopedAStatus VibratorOL::getPrimitiveDuration(CompositePrimitive primitive,
                                                   int32_t* durationMs) {
-    uint32_t primitive_id = static_cast<uint32_t>(primitive);
-    int ret = 0;
-
-#ifdef USE_EFFECT_STREAM
-    primitive_id |= PRIMITIVE_ID_MASK ;
-    const struct effect_stream *stream;
-    stream = get_effect_stream(primitive_id);
-    if (stream != NULL && stream->play_rate_hz != 0)
-        *durationMs = ((stream->length * 1000) / stream->play_rate_hz) + 1;
-
-    ALOGD("primitive-%d duration is %dms", primitive, *durationMs);
-    return ndk::ScopedAStatus::ok();
-#endif
-
-    /* For QMAA compliance */
-    if (!ff.isPresent()) {
-        *durationMs = 0; /* fake a constant duration for all primitives */
+    if (!supportsComposition() || primitive < CompositePrimitive::NOOP ||
+        primitive > CompositePrimitive::LOW_TICK) {
+        return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+    }
+    if (primitive == CompositePrimitive::NOOP) {
+        *durationMs = 0;
         return ndk::ScopedAStatus::ok();
     }
 
-    ret = getPrimitiveDurationFromSysfs(primitive_id, durationMs);
-    if (ret < 0)
+#ifdef USE_EFFECT_STREAM
+    const auto* stream = get_effect_stream(static_cast<uint32_t>(primitive) | PRIMITIVE_ID_MASK);
+    if (stream == nullptr)
         return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+    *durationMs = stream->durationMs();
+#else
+    if (getPrimitiveDurationFromSysfs(static_cast<uint32_t>(primitive), durationMs) < 0)
+        return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+#endif
 
     ALOGD("primitive-%d duration is %dms", primitive, *durationMs);
 
@@ -916,7 +933,11 @@ void VibratorOL::composePlayThread(VibratorOL *vibrator,
             }
         }
 
-        vibrator->ff.playPrimitive((static_cast<int>(e.primitive)), e.scale, &playLengthMs);
+        if (e.primitive == CompositePrimitive::NOOP)
+            continue;
+
+        if (vibrator->ff.playPrimitive(static_cast<int>(e.primitive), e.scale, &playLengthMs) != 0)
+            break;
         nfd = epoll_wait(vibrator->epollfd, &events, 1, playLengthMs);
         if (nfd == -1 && (errno != EINTR)) {
             ALOGE("Failed to wait sleep playLengthMs, error=%d", errno);
@@ -971,6 +992,9 @@ ndk::ScopedAStatus VibratorOL::compose(const std::vector<CompositeEffect>& compo
     int status, nfd = 0, durationMs = 0, timeoutMs = 0;
     struct epoll_event events;
 
+    if (!supportsComposition())
+        return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+
     if (composite.size() > ComposeSizeMax) {
         return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
     }
@@ -979,17 +1003,19 @@ ndk::ScopedAStatus VibratorOL::compose(const std::vector<CompositeEffect>& compo
     getSupportedPrimitives(&supported);
 
     for (auto& e : composite) {
-        if (e.delayMs > ComposeDelayMaxMs) {
+        if (e.delayMs < 0 || e.delayMs > ComposeDelayMaxMs) {
             return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
         }
-        if (e.scale < 0.0f || e.scale > 1.0f) {
+        if (!std::isfinite(e.scale) || e.scale < 0.0f || e.scale > 1.0f) {
             return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
         }
         if (std::find(supported.begin(), supported.end(), e.primitive) == supported.end()) {
             return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
         }
 
-        getPrimitiveDuration(e.primitive, &durationMs);
+        auto durationStatus = getPrimitiveDuration(e.primitive, &durationMs);
+        if (!durationStatus.isOk())
+            return durationStatus;
         timeoutMs += durationMs + e.delayMs;
     }
 

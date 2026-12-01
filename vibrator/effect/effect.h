@@ -30,7 +30,7 @@
 
 #ifndef QTI_VIBRATOR_EFFECT_STREAM_H
 #define QTI_VIBRATOR_EFFECT_STREAM_H
-#include <sys/types.h>
+#include <stdint.h>
 
 struct effect_stream {
     uint32_t effect_id;
@@ -40,6 +40,10 @@ struct effect_stream {
 
     effect_stream(uint32_t effect_id, uint32_t length, uint32_t play_rate_hz, const int8_t* data)
         : effect_id(effect_id), length(length), play_rate_hz(play_rate_hz), data(data) {}
+
+    int32_t durationMs() const {
+        return (uint64_t{length} * 1000 + play_rate_hz - 1) / play_rate_hz;
+    }
 };
 
 const struct effect_stream* get_effect_stream(uint32_t effect_id);

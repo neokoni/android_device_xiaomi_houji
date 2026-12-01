@@ -34,28 +34,36 @@
 
 #define LOG_TAG "libqtivibratoreffect.xiaomi"
 
-#include <aidl/android/hardware/vibrator/Effect.h>
 #include <android-base/logging.h>
-#include <filesystem>
 #include <fstream>
-#include <iostream>
+#include <limits>
+#include <memory>
+#include <mutex>
+#include <string>
 #include <unordered_map>
 #include <vector>
 
 #include "effect.h"
 
-using aidl::android::hardware::vibrator::Effect;
-
 namespace {
 
 const uint32_t kDefaultPlayRateHz = 24000;
 const uint16_t kPrimitiveMask = (1 << 15);
+const uint32_t kMaxFifoSamples = std::numeric_limits<uint32_t>::max() / 1000;
 
-std::unordered_map<uint32_t, effect_stream> sEffectStreams;
-std::unordered_map<uint32_t, std::vector<int8_t>> sEffectFifoData;
+struct CachedEffect {
+    CachedEffect(uint32_t id, uint32_t length)
+        : data(length), stream(id, length, kDefaultPlayRateHz, data.data()) {}
 
-std::unique_ptr<effect_stream> readEffectStreamFromFile(uint32_t uniqueEffectId) {
-    std::filesystem::path filePath;
+    std::vector<int8_t> data;
+    effect_stream stream;
+};
+
+std::mutex sEffectMutex;
+std::unordered_map<uint32_t, std::unique_ptr<CachedEffect>> sEffectStreams;
+
+std::unique_ptr<CachedEffect> readEffectStreamFromFile(uint32_t uniqueEffectId) {
+    std::string filePath;
 
     uint32_t effectId = uniqueEffectId & ~kPrimitiveMask;
 
@@ -67,63 +75,33 @@ std::unique_ptr<effect_stream> readEffectStreamFromFile(uint32_t uniqueEffectId)
 
     LOG(VERBOSE) << "Reading fifo data for effect " << effectId << " from " << filePath;
 
-    std::ifstream data(filePath, std::ios::in | std::ios::binary);
+    std::ifstream data(filePath, std::ios::binary | std::ios::ate);
     if (!data.is_open()) {
-        LOG(ERROR) << "Failed to open " << filePath << " for effect " << effectId;
         return nullptr;
     }
 
-    std::uint32_t fileSize = std::filesystem::file_size(filePath);
+    const std::streamoff fileSize = data.tellg();
+    if (fileSize <= 0 || fileSize > kMaxFifoSamples) {
+        LOG(ERROR) << "Invalid RTP waveform size for " << filePath;
+        return nullptr;
+    }
 
-    std::vector<int8_t> fifoData(fileSize);
-    data.read(reinterpret_cast<char*>(fifoData.data()), fileSize);
-
-    auto result = sEffectFifoData.emplace(uniqueEffectId, std::move(fifoData));
-
-    return std::make_unique<effect_stream>(effectId, fileSize, kDefaultPlayRateHz,
-                                           result.first->second.data());
-}
-
-std::unique_ptr<effect_stream> duplicateEffect(const effect_stream* effectStream,
-                                               uint32_t newEffectId) {
-    const std::uint32_t newEffectLength = effectStream->length * 4;
-    std::vector<int8_t> fifoData(newEffectLength);
-
-    std::copy(effectStream->data, effectStream->data + effectStream->length, fifoData.begin());
-    std::copy(effectStream->data, effectStream->data + effectStream->length,
-              fifoData.begin() + newEffectLength - effectStream->length);
-
-    auto result = sEffectFifoData.emplace(newEffectId, std::move(fifoData));
-
-    return std::make_unique<effect_stream>(newEffectId, newEffectLength, kDefaultPlayRateHz,
-                                           result.first->second.data());
+    auto effect = std::make_unique<CachedEffect>(effectId, static_cast<uint32_t>(fileSize));
+    data.seekg(0);
+    if (!data.read(reinterpret_cast<char*>(effect->data.data()), fileSize)) {
+        LOG(ERROR) << "Failed to read RTP waveform " << filePath;
+        return nullptr;
+    }
+    return effect;
 }
 
 }  // namespace
 
 const struct effect_stream* get_effect_stream(uint32_t effectId) {
-    auto it = sEffectStreams.find(effectId);
-    if (it == sEffectStreams.end()) {
-        std::unique_ptr<effect_stream> newEffectStream = readEffectStreamFromFile(effectId);
-
-        if (newEffectStream) {
-            auto result = sEffectStreams.emplace(effectId, *newEffectStream);
-            return &result.first->second;
-        } else if (effectId == (uint32_t)Effect::DOUBLE_CLICK) {
-            LOG(VERBOSE) << "Could not get double click effect, duplicating click effect";
-            newEffectStream = duplicateEffect(get_effect_stream((uint32_t)Effect::CLICK),
-                                              (uint32_t)Effect::DOUBLE_CLICK);
-            if (newEffectStream) {
-                auto result = sEffectStreams.emplace(effectId, *newEffectStream);
-                return &result.first->second;
-            }
-        } else if (effectId != (uint32_t)Effect::CLICK) {
-            LOG(VERBOSE) << "Could not get effect " << effectId << ", falling back to click effect";
-            return get_effect_stream((uint32_t)Effect::CLICK);
-        }
-    } else {
-        return &it->second;
+    std::lock_guard lock(sEffectMutex);
+    auto [entry, inserted] = sEffectStreams.try_emplace(effectId);
+    if (inserted) {
+        entry->second = readEffectStreamFromFile(effectId);
     }
-
-    return nullptr;
+    return entry->second ? &entry->second->stream : nullptr;
 }

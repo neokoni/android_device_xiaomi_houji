@@ -140,6 +140,7 @@ public:
     ndk::ScopedAStatus composePwle(const std::vector<PrimitivePwle> &composite,
                                const std::shared_ptr<IVibratorCallback> &callback) override;
 private:
+    bool supportsComposition();
     static void composePlayThread(VibratorOL *vibrator,
                         const std::vector<CompositeEffect>& composite,
                         const std::shared_ptr<IVibratorCallback>& callback);
