@@ -34,7 +34,9 @@
 
 #define LOG_TAG "libqtivibratoreffect.xiaomi"
 
+#include <aidl/android/hardware/vibrator/Effect.h>
 #include <android-base/logging.h>
+#include <algorithm>
 #include <fstream>
 #include <limits>
 #include <memory>
@@ -46,6 +48,8 @@
 #include "effect.h"
 
 namespace {
+
+using aidl::android::hardware::vibrator::Effect;
 
 const uint32_t kDefaultPlayRateHz = 24000;
 const uint16_t kPrimitiveMask = (1 << 15);
@@ -95,13 +99,32 @@ std::unique_ptr<CachedEffect> readEffectStreamFromFile(uint32_t uniqueEffectId) 
     return effect;
 }
 
+std::unique_ptr<CachedEffect> repeatForDoubleClick(const CachedEffect& pulse) {
+    const uint32_t pulseSamples = pulse.stream.length;
+    const uint32_t gapSamples = 2 * pulseSamples;
+    const uint32_t totalSamples = 2 * pulseSamples + gapSamples;
+    if (totalSamples > kMaxFifoSamples) {
+        LOG(ERROR) << "Double click waveform exceeds the FIFO sample limit";
+        return nullptr;
+    }
+
+    auto effect = std::make_unique<CachedEffect>(pulse.stream.effect_id, totalSamples);
+    std::copy(pulse.data.begin(), pulse.data.end(), effect->data.begin());
+    std::copy(pulse.data.begin(), pulse.data.end(), effect->data.begin() + pulseSamples + gapSamples);
+    return effect;
+}
+
 }  // namespace
 
 const struct effect_stream* get_effect_stream(uint32_t effectId) {
     std::lock_guard lock(sEffectMutex);
     auto [entry, inserted] = sEffectStreams.try_emplace(effectId);
     if (inserted) {
-        entry->second = readEffectStreamFromFile(effectId);
+        auto effect = readEffectStreamFromFile(effectId);
+        if (effect && effectId == static_cast<uint32_t>(Effect::DOUBLE_CLICK)) {
+            effect = repeatForDoubleClick(*effect);
+        }
+        entry->second = std::move(effect);
     }
     return entry->second ? &entry->second->stream : nullptr;
 }
