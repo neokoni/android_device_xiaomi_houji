@@ -52,12 +52,17 @@ namespace {
 using aidl::android::hardware::vibrator::Effect;
 
 const uint32_t kDefaultPlayRateHz = 24000;
+const uint32_t kHeavyClickPlayRateHz = 16000;
 const uint16_t kPrimitiveMask = (1 << 15);
 const uint32_t kMaxFifoSamples = std::numeric_limits<uint32_t>::max() / 1000;
+constexpr uint32_t kTextureTickStartSample = 98;
+constexpr uint32_t kTextureTickSamples = kDefaultPlayRateHz * 10 / 1000;
+constexpr uint32_t kTextureTickFadeSamples = kDefaultPlayRateHz * 2 / 1000;
+constexpr int32_t kTextureTickAmplitudeDivisor = 4;
 
 struct CachedEffect {
-    CachedEffect(uint32_t id, uint32_t length)
-        : data(length), stream(id, length, kDefaultPlayRateHz, data.data()) {}
+    CachedEffect(uint32_t id, uint32_t length, uint32_t playRateHz = kDefaultPlayRateHz)
+        : data(length), stream(id, length, playRateHz, data.data()) {}
 
     std::vector<int8_t> data;
     effect_stream stream;
@@ -90,7 +95,11 @@ std::unique_ptr<CachedEffect> readEffectStreamFromFile(uint32_t uniqueEffectId) 
         return nullptr;
     }
 
-    auto effect = std::make_unique<CachedEffect>(effectId, static_cast<uint32_t>(fileSize));
+    const uint32_t playRateHz = uniqueEffectId == static_cast<uint32_t>(Effect::HEAVY_CLICK)
+                                        ? kHeavyClickPlayRateHz
+                                        : kDefaultPlayRateHz;
+    auto effect = std::make_unique<CachedEffect>(effectId, static_cast<uint32_t>(fileSize),
+                                                 playRateHz);
     data.seekg(0);
     if (!data.read(reinterpret_cast<char*>(effect->data.data()), fileSize)) {
         LOG(ERROR) << "Failed to read RTP waveform " << filePath;
@@ -114,6 +123,24 @@ std::unique_ptr<CachedEffect> repeatForDoubleClick(const CachedEffect& pulse) {
     return effect;
 }
 
+std::unique_ptr<CachedEffect> makeTextureTick() {
+    auto tick = readEffectStreamFromFile(static_cast<uint32_t>(Effect::TICK));
+    if (!tick || tick->data.size() < kTextureTickStartSample + kTextureTickSamples) {
+        return nullptr;
+    }
+
+    auto texture = std::make_unique<CachedEffect>(static_cast<uint32_t>(Effect::TEXTURE_TICK),
+                                                  kTextureTickSamples);
+    for (uint32_t index = 0; index < kTextureTickSamples; ++index) {
+        const int32_t envelope = std::min({index, kTextureTickSamples - 1 - index,
+                                           kTextureTickFadeSamples});
+        const int32_t sample = tick->data[kTextureTickStartSample + index];
+        texture->data[index] = sample * envelope /
+                (static_cast<int32_t>(kTextureTickFadeSamples) * kTextureTickAmplitudeDivisor);
+    }
+    return texture;
+}
+
 }  // namespace
 
 const struct effect_stream* get_effect_stream(uint32_t effectId) {
@@ -123,6 +150,8 @@ const struct effect_stream* get_effect_stream(uint32_t effectId) {
         auto effect = readEffectStreamFromFile(effectId);
         if (effect && effectId == static_cast<uint32_t>(Effect::DOUBLE_CLICK)) {
             effect = repeatForDoubleClick(*effect);
+        } else if (!effect && effectId == static_cast<uint32_t>(Effect::TEXTURE_TICK)) {
+            effect = makeTextureTick();
         }
         entry->second = std::move(effect);
     }
