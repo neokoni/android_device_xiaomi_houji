@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<haptic-feedback-constants>
+    <!-- DRAG_CROSSING -->
+    <constant id="11">
+        <vibration-select>
+            <vibration-effect>
+                <primitive-effect name="tick" scale="0.8"/>
+            </vibration-effect>
+            <vibration-effect>
+                <predefined-effect name="texture_tick" fallback="false"/>
+            </vibration-effect>
+        </vibration-select>
+    </constant>
+
+    <!-- SCROLL_TICK -->
+    <constant id="18">
+        <vibration-select>
+            <vibration-effect>
+                <primitive-effect name="tick" scale="0.65"/>
+            </vibration-effect>
+            <vibration-effect>
+                <predefined-effect name="tick"/>
+            </vibration-effect>
+        </vibration-select>
+    </constant>
+
+    <!-- DRAG_START -->
+    <constant id="25">
+        <vibration-select>
+            <vibration-effect>
+                <primitive-effect name="click" scale="0.85"/>
+            </vibration-effect>
+            <vibration-effect>
+                <predefined-effect name="click"/>
+            </vibration-effect>
+        </vibration-select>
+    </constant>
+</haptic-feedback-constants>
