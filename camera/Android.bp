@@ -6,10 +6,12 @@ cc_library_shared {
     compile_multilib: "64",
     srcs: [
         "camera_shim.cpp",
+        "session_query.cpp",
         "video_fps.cpp",
     ],
     header_libs: ["libhardware_headers"],
     shared_libs: [
+        "libbinder_ndk",
         "libcamera_metadata",
         "libdl",
         "liblog",
@@ -20,6 +22,28 @@ cc_library_shared {
         "-Werror",
     ],
     // The vendor CHI callback ABI has no matching source-level CFI types.
+    sanitize: {
+        cfi: false,
+    },
+}
+
+cc_library_shared {
+    name: "libhouji_mihal_shim",
+    device_specific: true,
+    compile_multilib: "64",
+    srcs: ["mihal_shim.cpp"],
+    shared_libs: [
+        "libdl",
+        "liblog",
+        "libui",
+    ],
+    cflags: [
+        "-fvisibility=hidden",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+    ldflags: ["-Wl,-z,global"],
     sanitize: {
         cfi: false,
     },
