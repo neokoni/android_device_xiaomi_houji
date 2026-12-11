@@ -25,6 +25,8 @@ namespace_imports = [
 
 
 blob_fixups: blob_fixups_user_type = {
+    'odm/etc/mdss_dsi_n3_42_0d_0a_dsc_cmd_mi.xml': blob_fixup()
+        .regex_replace('<DCType>1</DCType>', '<DCType>0</DCType>'),
     # Keep the private memory APIs used by Xiaomi debuggerd.
     'vendor/lib64/libmidebuggerdimpl_vendor.so': blob_fixup()
         .replace_needed('libmemunreachable.so', 'libmemunreachable-xiaomi.so'),
