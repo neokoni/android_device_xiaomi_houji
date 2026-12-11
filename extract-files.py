@@ -46,8 +46,8 @@ namespace_imports = [
 # allowed. A relocated entry point or changed descriptor layout needs review.
 CAMERA_ABI_INSTRUCTIONS = {
     0x2c3a10: bytes.fromhex('5f 24 03 d5 00 09 00 b4'),  # ChiEntry
-    0x2c5090: bytes.fromhex('5f 24 03 d5 63 ce 00 14'),  # Destroy callback
-    0x2f8ba4: bytes.fromhex(
+    0x2c5090: bytes.fromhex('5f 24 03 d5 5f ce 00 14'),  # Destroy callback
+    0x2f8b94: bytes.fromhex(
         '6b 12 40 b9 '  # ldr w11, [x19, #0x10] (port count)
         'cb 01 00 34 '  # cbz w11, end
         'f6 03 1f aa '  # mov x22, xzr
@@ -59,7 +59,7 @@ CAMERA_ABI_INSTRUCTIONS = {
         'e2 00 00 54 '  # b.hs end
         'a0 02 40 f9 '  # ldr x0, [x21]
         '60 ff ff b4 '  # cbz x0, next_port
-        '0c db 2f 94 '  # bl operator delete
+        '58 db 2f 94 '  # bl operator delete
         '6b 12 40 b9 '  # ldr w11, [x19, #0x10]
         'bf 02 00 f9 '  # str xzr, [x21]
         'f7 ff ff 17'   # b next_port
@@ -263,10 +263,10 @@ def blob_fixup_mfnr_vendor_tag(
     offset = 0xed9d4
 
     original = bytes.fromhex(
-        '40 FC FF D0 00 40 14 91'
+        '40 FC FF D0 00 FC 13 91'
     )
     patched = bytes.fromhex(
-        '00 FC FF B0 00 B0 09 91'
+        '00 FC FF B0 00 6C 09 91'
     )
 
     with open(file_path, 'rb+') as f:
@@ -322,7 +322,7 @@ def blob_fixup_camera_reconfiguration_query(
 ):
     patches = (
         (
-            0x47414,
+            0x47400,
             bytes.fromhex(
                 '28 00 80 52 '  # mov w8, #1
                 '80 00 80 52'   # mov w0, #4
@@ -333,7 +333,7 @@ def blob_fixup_camera_reconfiguration_query(
             ),
         ),
         (
-            0x47460,
+            0x4744c,
             bytes.fromhex(
                 '80 00 80 52 '  # mov w0, #4
                 '28 00 80 52'   # mov w8, #1
@@ -570,8 +570,6 @@ blob_fixups: blob_fixups_user_type = {
         'odm/lib64/libfastmessage.so',
         'odm/lib64/libhme.so',
         'odm/lib64/libipebpsstriping.so',
-        'odm/lib64/libipebpsstriping170.so',
-        'odm/lib64/libipebpsstriping480.so',
         'odm/lib64/libisphwsetting.so',
         'odm/lib64/libjpege.so',
         'odm/lib64/libmctfengine_stub.so',

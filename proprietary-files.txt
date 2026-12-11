@@ -1,5 +1,5 @@
 ## All proprietary files from this list, unless pinned and noted otherwise,
-## are from Xiaomi 14 (OS3.0.307.0.WNCCNXM)
+## are from Xiaomi 14 (OS4.0.2.0.XNCCNXM)
 
 # ACDB
 odm/etc/acdbdata/Tutu/Tutu_acdb_cal.acdb:odm/etc/acdbdata/pineapple_mtp/Tutu_acdb_cal.acdb
@@ -1096,7 +1096,7 @@ odm/lib64/camera/fdconfigvideo.bin
 odm/lib64/camera/fdconfigvideolite.bin
 odm/lib64/camera/libchxlogicalcameratable.so
 
-# camera sensormodule - from OS3.0.307.0.WNCCNXM
+# camera sensor modules and tuning - from OS4.0.2.0.XNCCNXM
 odm/lib64/camera/com.qti.sensormodule.houji_sunny_ovx9000_wide_ii.bin|3d51fcb218b940af98b9d38bdce6f60d60e88ab3
 odm/lib64/camera/com.qti.sensormodule.houji_sunny_s5kjn1_tele_ii.bin|1d5818468140c2dc9630bc0f94090490a631e779
 odm/lib64/camera/com.qti.tuned.houji_sunny_ovx9000_wide_ii.bin|7c8c358a334054cd2d7826ac9c5facc1a114217a
@@ -1257,8 +1257,6 @@ odm/lib64/libhta_hexagon_runtime_snpe.so
 odm/lib64/libiccprofile.so
 odm/lib64/libIntelligentFocus.so
 odm/lib64/libipebpsstriping.so
-odm/lib64/libipebpsstriping170.so
-odm/lib64/libipebpsstriping480.so
 odm/lib64/libisphwsetting.so
 odm/lib64/libjpege.so
 odm/lib64/libmctfengine_stub.so
