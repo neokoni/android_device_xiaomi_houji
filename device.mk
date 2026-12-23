@@ -38,12 +38,14 @@ PRODUCT_BROKEN_VERIFY_USES_LIBRARIES := true
 
 # Sensors
 PRODUCT_PACKAGES += \
+    lightnotifier.xiaomi \
     sensors.xiaomi.v2
 
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/sensors/hals.conf:$(TARGET_COPY_OUT_ODM)/etc/sensors/hals.conf
 
 PRODUCT_VENDOR_PROPERTIES += \
+    ro.vendor.lightnotifier.enabled=true \
     ro.vendor.sensors.xiaomi.udfps=true
 
 # init
