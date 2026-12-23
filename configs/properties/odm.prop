@@ -2,6 +2,7 @@
 bluetooth.device.default_name=Xiaomi 14
 
 # Display
+vendor.display.disable_cwb_call=0
 vendor.display.enable_qsync_timer=1
 vendor.display.enable_spr=1
 ro.vendor.whitepoint_calibration_enable=false
@@ -26,6 +27,10 @@ persist.vendor.sys.fp.fod.size.width_height=218,218
 
 # Marketname
 ro.product.marketname=Xiaomi 14
+
+# Sensors
+ro.vendor.sensor.maxbrightness=2866
+persist.vendor.sensor.mischeck=true
 
 # USB
 vendor.usb.product_string=Xiaomi 14
