@@ -25,6 +25,8 @@ namespace_imports = [
 
 
 blob_fixups: blob_fixups_user_type = {
+    'odm/etc/audio/sku_pineapple/resourcemanager_pineapple_mtp.xml': blob_fixup()
+        .regex_replace(r'(?m)^[ \t]*<codec codec_format="CODEC_TYPE_LHDC"[^>]*/>\n', ''),
     'odm/etc/mdss_dsi_n3_42_0d_0a_dsc_cmd_mi.xml': blob_fixup()
         .regex_replace('<DCType>1</DCType>', '<DCType>0</DCType>'),
     # Keep the private memory APIs used by Xiaomi debuggerd.
